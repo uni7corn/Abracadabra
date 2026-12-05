@@ -4,35 +4,54 @@
 
 然后，推荐使用 [**wasmtime**](https://github.com/bytecodealliance/wasmtime) 来调用它，其他 Runtime 不做特别兼容。
 
-本项目的 WebAssembly 模块使用 [**Javy**](https://github.com/bytecodealliance/javy) 编译而来，方便在 C++、Rust、Go 等语言中调用，**不推荐**在类似 Python、 Java、Node.js 的解释器中调用。
+本项目的 WebAssembly 模块使用 [**Javy**](https://github.com/bytecodealliance/javy) 编译而来，可通过支持 WASI 的宿主在不同语言环境中调用。
 
 要调用本 WebAssembly 模块，需要使用尚在预览状态的 [**WASI**](https://github.com/WebAssembly/WASI)，目前仅有 wasmtime 提供了最完整的 WASI 支持，但它在各个语言的实现并不一致。
 
 本模块的合法输入为一个 JSON 字符串，输入时请勿附带注释，遵循以下格式：
 
-::: warning 兼容性提示
+```json
+{
+  "method": "WENYAN",
+  "inputType": "TEXT",
+  "outputType": "TEXT",
+  "input": "示例文本",
+  "mode": "ENCRYPT",
+  "key": "ABRACADABRA",
+  "WenyanConfig": {},
+  "AdvancedEncConfig": {}
+}
+```
 
-注意，V3.2 修改了接口标准，WASM 未对旧版本留有兼容，请参照新版接口来编写调用方式。
+::: tip 输出格式
+WASM 模块执行完毕后，结果将通过 `stdout` 以 JSON 编码形式输出。
 
-WASM 不是魔曰的主线开发任务，依赖库未经积极更新，如果遇到问题，请提 Issue。
+- 如果 `outputType` 指定为 `UINT8`，则输出的是 Base64 编码字符串（或 Base64 字符串数组）。
+- 如果启用了 `FlexibleTransfer` 灵活分段功能，输出可能是一个字符串数组（或 Base64 字符串数组）。
 
 :::
 
-```json
+::: tip 密文稀释支持
 
-{
-  "method":"", // WENYAN | OLD
-  "inputType":"", // TEXT | UINT8
-  "outputType":"", // TEXT | UINT8
-  "input":"",  // 输入的数据，如果是TEXT请直接输入纯文本，如果是任意字节，请输入Base64编码字符串
-  "mode":"",   // ENCRYPT | DECRYPT | AUTO   // AUTO 仅在 method 指定 OLD 时合法
-  "key":"",    // 加密密钥，一个字符串 //如果缺省，自动使用默认值
-  "q":bool,    // OLD模式下，决定是否添加标志位
-  "WenyanConfig":{...}, //文言文生成配置，详情见JavaScript接口定义。
-  "AdvancedEncConfig":{...} //高级加密配置，详情见JavaScript接口定义。
-}
+WASM 模式下可通过 `WenyanConfig.DilutionConfig` 启用密文稀释。只需传入普通 JSON 对象，缺省项自动补全默认值并执行全参数校验。
 
-```
+由于 WASM 环境限制，**仅支持使用内置 Std 语料库**，无法加载自定义外部语料库。传入配置时请省略 `Corpus` 或将其设为 `null`，传入非空值将会报错。
+
+:::
+
+::: warning 安全性和性能警告
+
+此 WASM 模块将 JS 代码和 `QuickJS` 运行时捆绑在一起，允许你在有 `wasmtime` 的环境中调用模块。你需要注意以下事项。
+
+- 执行效率将显著劣于 V8 引擎环境，尤其是执行密集哈希运算的时候。`QuickJS` 是轻量化的 JS 运行时，无法和 V8 媲美。
+
+- `QuickJS` 不支持获取密码学安全随机数，因此，随机数算法将由梅森旋转作为代替。这会**严重削弱加密安全性**，不建议用于敏感数据。
+
+WASM 不是魔曰的主线开发任务，依赖库未经积极更新，如果遇到问题，请提 Issue。
+
+如果 WASM 的使用场景过少，它最终会被移除。
+
+:::
 
 用 wasmtime CLI 调用，在不同的命令行里有不同的方式，大多数时候是输入字符串的字符集的区别，以及是否需要在字符串外面加单引号的区别。
 
@@ -42,6 +61,12 @@ WASM 不是魔曰的主线开发任务，依赖库未经积极更新，如果遇
 
 ```sh
 echo '{"method":"WENYAN","mode":"ENCRYPT","inputType":"TEXT","outputType":"TEXT","input":"愿青空的祝福，与我的羽翼同在","key":"ABRACADABRA","WenyanConfig":{"PianwenMode":true}}' | wasmtime abracadabra-cn.wasm
+```
+
+启用密文稀释（内置 Std 语料库）的调用示例：
+
+```sh
+echo '{"method":"WENYAN","mode":"ENCRYPT","inputType":"TEXT","outputType":"TEXT","input":"愿青空的祝福，与我的羽翼同在","key":"ABRACADABRA","WenyanConfig":{"DilutionConfig":{"Enable":true,"DilutionTargetRate":0.18,"FilterMode":"POEM","PoemFilterMode":"FIVE"}}}' | wasmtime abracadabra-cn.wasm
 ```
 
 对于其他语言，你需要使用 Wasmtime WASI 的 `stdin` 和 `stdout` 接口来操作本模块的输入输出，调用 `_start` 方法来启动本模块。
@@ -71,8 +96,9 @@ def run_wasi(wasm_file):
     instance = linker.instantiate(store, module)
     start = instance.exports(store)["_start"]
     start(store)
+wasm_file = "<Path_to_WASM_Module_File>"
 try:
-    run_wasi("<Path_to_WASM_Module_File>")
+    run_wasi(wasm_file)
 except FileNotFoundError:
     print(f"Error: WASM file '{wasm_file}' not found.")
 except wasmtime.WasmtimeError as e:
